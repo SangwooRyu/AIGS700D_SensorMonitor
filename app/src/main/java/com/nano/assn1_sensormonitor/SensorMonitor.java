@@ -59,7 +59,7 @@ public class SensorMonitor implements SensorEventListener {
                 public void run() {
                     MainActivity activity = mMainActivity.get();
                     if (activity != null) {
-                        mMainActivity.get().updateAccelUI(ts / 1000000L, values, mFreq);
+                        mMainActivity.get().updateAccelUI(ts / 1000L, values, mFreq);
                         Log.v(MainActivity.TAG(), "Sensor info has been displayed");
                     } else {
                         Log.w(MainActivity.TAG(), "WeakReference to MainActivity has been lost");
@@ -87,7 +87,7 @@ public class SensorMonitor implements SensorEventListener {
                 public void run() {
                     MainActivity activity = mMainActivity.get();
                     if (activity != null) {
-                        mMainActivity.get().updateGyroUI(ts / 1000000L, values, mFreq);
+                        mMainActivity.get().updateGyroUI(ts / 1000L, values, mFreq);
                         Log.v(MainActivity.TAG(), "Sensor info has been displayed");
                     } else {
                         Log.w(MainActivity.TAG(), "WeakReference to MainActivity has been lost");
@@ -97,7 +97,7 @@ public class SensorMonitor implements SensorEventListener {
         }
 
         // Gravity
-        if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
+        if (event.sensor.getType() == Sensor.TYPE_GRAVITY) {
             final long ts = event.timestamp; // nanosecond
             final float[] values = event.values.clone();
             if (mCount++ == 0) {
@@ -115,7 +115,7 @@ public class SensorMonitor implements SensorEventListener {
                 public void run() {
                     MainActivity activity = mMainActivity.get();
                     if (activity != null) {
-                        mMainActivity.get().updateGravityUI(ts / 1000000L, values, mFreq);
+                        mMainActivity.get().updateGravityUI(ts / 1000L, values, mFreq);
                         Log.v(MainActivity.TAG(), "Sensor info has been displayed");
                     } else {
                         Log.w(MainActivity.TAG(), "WeakReference to MainActivity has been lost");

@@ -168,7 +168,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void startSensing(){
-        startTimestamp = SystemClock.elapsedRealtimeNanos() / 1000000L;
+        startTimestamp = SystemClock.elapsedRealtimeNanos() / 1000L;
         mSensorManager.registerListener(mSensorMonitor, mAccelerometer, 10000, mSensorMonitor.getWorkerHandler());
         mSensorManager.registerListener(mSensorMonitor, mGyroscope, 10000, mSensorMonitor.getWorkerHandler());
         mSensorManager.registerListener(mSensorMonitor, mGravity, 10000, mSensorMonitor.getWorkerHandler());
@@ -176,7 +176,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void stopSensing(){
-        stopTimestamp = SystemClock.elapsedRealtimeNanos() / 1000000L;
+        stopTimestamp = SystemClock.elapsedRealtimeNanos() / 1000L;
         mSensorManager.unregisterListener(mSensorMonitor, mAccelerometer);
         mSensorManager.unregisterListener(mSensorMonitor, mGyroscope);
         mSensorManager.unregisterListener(mSensorMonitor, mGravity);
@@ -213,7 +213,7 @@ public class MainActivity extends AppCompatActivity {
                     while (it1.hasNext()) {
                         String[] s = (String[]) it1.next();
                         Long l = Long.parseLong(s[1]);
-                        if (l > stopTimestamp - 5000L){
+                        if (l > stopTimestamp - 5000000L){
                             break;
                         }
                         writer1.writeNext(s);
@@ -231,7 +231,7 @@ public class MainActivity extends AppCompatActivity {
                     while (it2.hasNext()) {
                         String[] s = (String[]) it2.next();
                         Long l = Long.parseLong(s[1]);
-                        if (l > stopTimestamp - 5000L){
+                        if (l > stopTimestamp - 5000000L){
                             break;
                         }
                         writer2.writeNext(s);
@@ -249,7 +249,7 @@ public class MainActivity extends AppCompatActivity {
                     while (it3.hasNext()) {
                         String[] s = (String[]) it3.next();
                         Long l = Long.parseLong(s[1]);
-                        if (l > stopTimestamp - 5000L){
+                        if (l > stopTimestamp - 5000000L){
                             break;
                         }
                         writer3.writeNext(s);
@@ -273,7 +273,7 @@ public class MainActivity extends AppCompatActivity {
             while(true){
                 int index = accelData.size() - 1;
                 Long l = Long.parseLong(accelData.get(index)[1]);
-                if (l > stopTimestamp - 5000L){
+                if (l > stopTimestamp - 5000000L){
                     accelData.remove(index);
                 }
                 else
@@ -286,7 +286,7 @@ public class MainActivity extends AppCompatActivity {
             while(true){
                 int index = gyroData.size() - 1;
                 Long l = Long.parseLong(gyroData.get(index)[1]);
-                if (l > stopTimestamp - 5000L){
+                if (l > stopTimestamp - 5000000L){
                     gyroData.remove(index);
                 }
                 else
@@ -299,7 +299,7 @@ public class MainActivity extends AppCompatActivity {
             while(true){
                 int index = gravityData.size() - 1;
                 Long l = Long.parseLong(gravityData.get(index)[1]);
-                if (l > stopTimestamp - 5000L){
+                if (l > stopTimestamp - 5000000L){
                     gravityData.remove(index);
                 }
                 else
@@ -318,7 +318,7 @@ public class MainActivity extends AppCompatActivity {
         ((TextView)findViewById(R.id.textTimestampAccel)).setText(String.format("%d", timestamp));
         ((TextView)findViewById(R.id.textSampleRateAccel)).setText(String.format("%.2f", freq));
 
-        if (timestamp <= startTimestamp + 5000L ){
+        if (timestamp <= startTimestamp + 5000000L ){
             return;
         }
 
@@ -334,7 +334,7 @@ public class MainActivity extends AppCompatActivity {
         ((TextView)findViewById(R.id.textTimestampGyro)).setText(String.format("%d", timestamp));
         ((TextView)findViewById(R.id.textSampleRateGyro)).setText(String.format("%.2f", freq));
 
-        if (timestamp <= startTimestamp + 5000L ){
+        if (timestamp <= startTimestamp + 5000000L ){
             return;
         }
 
@@ -350,7 +350,7 @@ public class MainActivity extends AppCompatActivity {
         ((TextView)findViewById(R.id.textTimestampGravity)).setText(String.format("%d", timestamp));
         ((TextView)findViewById(R.id.textSampleRateGravity)).setText(String.format("%.2f", freq));
 
-        if (timestamp <= startTimestamp + 5000L ){
+        if (timestamp <= startTimestamp + 5000000L ){
             return;
         }
 
