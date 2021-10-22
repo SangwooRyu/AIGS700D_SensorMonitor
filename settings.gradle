@@ -1,2 +1,2 @@
 include ':app'
-rootProject.name = "ASSN1_SensorMonitor"
+rootProject.name = "SensorMonitor"

@@ -19,12 +19,6 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <Spinner
-            android:id="@+id/category"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Select Category" />
-
         <TextView
             android:id="@+id/textView11"
             android:layout_width="match_parent"
@@ -359,16 +353,21 @@
             android:layout_marginTop="20dp"
             android:text="Start/Stop" />
 
-        <Button
-            android:id="@+id/controlButton2"
+        <TextView
+            android:id="@+id/textView2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Pause/Resume" />
+            android:layout_marginTop="20dp"
+            android:gravity="center"
+            android:text="PredictedCategory" />
 
-        <Button
-            android:id="@+id/controlButton3"
+        <TextView
+            android:id="@+id/textPredictedCategory"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Discard" />
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="-"
+            android:textSize="30sp" />
+
     </LinearLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

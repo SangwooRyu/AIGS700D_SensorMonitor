@@ -5,7 +5,7 @@ android {
     buildToolsVersion "30.0.2"
 
     defaultConfig {
-        applicationId "com.nano.assn1_sensormonitor"
+        applicationId "com.nano.sensormonitor"
         minSdkVersion 23
         targetSdkVersion 30
         versionCode 1

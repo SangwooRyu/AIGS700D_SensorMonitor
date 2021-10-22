@@ -1,4 +1,4 @@
-package com.nano.assn1_sensormonitor;
+package com.nano.sensormonitor;
 
 import android.content.Context;
 
