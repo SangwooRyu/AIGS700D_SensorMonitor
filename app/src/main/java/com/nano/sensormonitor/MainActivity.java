@@ -22,18 +22,40 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.android.volley.Request;
+import com.android.volley.RequestQueue;
+import com.android.volley.Response;
+import com.android.volley.VolleyError;
+import com.android.volley.toolbox.StringRequest;
+import com.android.volley.toolbox.Volley;
 import com.opencsv.CSVWriter;
 
+import org.apache.commons.math3.stat.correlation.PearsonsCorrelation;
+
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
+
+import libsvm.svm;
+import libsvm.svm_node;
 
 public class MainActivity extends AppCompatActivity {
     private SensorManager mSensorManager;
@@ -59,7 +81,7 @@ public class MainActivity extends AppCompatActivity {
     private long startTimestamp = 0;
     private long stopTimestamp = 0;
 
-    Handler preprocessorHandler = null;
+    Handler mHandler = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,6 +102,8 @@ public class MainActivity extends AppCompatActivity {
         mAccelerometer = mSensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
         mGyroscope = mSensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         mGravity = mSensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY);
+
+        mHandler = new Handler();
 
         Button buttonToggle = (Button)findViewById(R.id.controlButton);
         buttonToggle.setOnClickListener(new View.OnClickListener() {
@@ -125,7 +149,7 @@ public class MainActivity extends AppCompatActivity {
         TimerTask timerTask = new TimerTask() {
             @Override
             public void run() {
-                ((TextView)findViewById(R.id.textPredictedCategory)).setText(String.format("%d", startTimestamp));
+                //((TextView)findViewById(R.id.textPredictedCategory)).setText(String.format("%d", startTimestamp));
 
                 Object[] res = new Object[3];
 
@@ -196,6 +220,24 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 startTimestamp = SystemClock.elapsedRealtimeNanos() / 1000L;
+
+                if(buffers.size() >= 2){
+                    final Object[] o1 = buffers.removeFirst();
+                    final Object[] o2 = buffers.getFirst();
+
+                    Thread th = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                Log.d(TAG(), "Running new thread");
+                                runPrediction(o1, o2);
+                            } catch (IOException e) {
+                                e.printStackTrace();
+                            }
+                        }
+                    });
+                    th.start();
+                }
             }
         };
         timer.schedule(timerTask, 0, 2500);
@@ -215,8 +257,140 @@ public class MainActivity extends AppCompatActivity {
         gravityData.clear();
     }
 
-    public void runPrediction(){
-        ((TextView)findViewById(R.id.textPredictedCategory)).setText("PredictionReady");
+    public void runPrediction(Object[] o1, Object[] o2) throws IOException {
+        // Here open thread and run libsvm
+        int lin_size = ((ArrayList<Object[]>)o1[0]).size() + ((ArrayList<Object[]>)o2[0]).size();
+        int gyro_size = ((ArrayList<Object[]>)o1[1]).size() + ((ArrayList<Object[]>)o2[1]).size();
+        int gravity_size = ((ArrayList<Object[]>)o1[2]).size() + ((ArrayList<Object[]>)o2[2]).size();
+
+        double[] lin_x = new double[lin_size];
+        double[] lin_y = new double[lin_size];
+        double[] lin_z = new double[lin_size];
+
+        double[] gyro_x = new double[gyro_size];
+        double[] gyro_y = new double[gyro_size];
+        double[] gyro_z = new double[gyro_size];
+
+        double[] gravity_x = new double[gravity_size];
+        double[] gravity_y = new double[gravity_size];
+        double[] gravity_z = new double[gravity_size];
+
+        for(int i = 0; i < lin_size; i++){
+            int bound = ((ArrayList<Object[]>)o1[0]).size();
+            if (i < bound){
+                lin_x[i] = (double) (((ArrayList<Object[]>) o1[0]).get(i))[1];
+                lin_y[i] = (double) (((ArrayList<Object[]>) o1[0]).get(i))[2];
+                lin_z[i] = (double) (((ArrayList<Object[]>) o1[0]).get(i))[3];
+            }
+            else {
+                lin_x[i] = (double) (((ArrayList<Object[]>) o2[0]).get(i - bound))[1];
+                lin_y[i] = (double) (((ArrayList<Object[]>) o2[0]).get(i - bound))[2];
+                lin_z[i] = (double) (((ArrayList<Object[]>) o2[0]).get(i - bound))[3];
+            }
+        }
+
+        for(int i = 0; i < gyro_size; i++){
+            int bound = ((ArrayList<Object[]>)o1[1]).size();
+            if (i < bound){
+                gyro_x[i] = (double) (((ArrayList<Object[]>) o1[1]).get(i))[1];
+                gyro_y[i] = (double) (((ArrayList<Object[]>) o1[1]).get(i))[2];
+                gyro_z[i] = (double) (((ArrayList<Object[]>) o1[1]).get(i))[3];
+            }
+            else {
+                gyro_x[i] = (double) (((ArrayList<Object[]>) o2[1]).get(i - bound))[1];
+                gyro_y[i] = (double) (((ArrayList<Object[]>) o2[1]).get(i - bound))[2];
+                gyro_z[i] = (double) (((ArrayList<Object[]>) o2[1]).get(i - bound))[3];
+            }
+        }
+
+        for(int i = 0; i < gravity_size; i++){
+            int bound = ((ArrayList<Object[]>)o1[2]).size();
+            if (i < bound){
+                gravity_x[i] = (double) (((ArrayList<Object[]>) o1[2]).get(i))[1];
+                gravity_y[i] = (double) (((ArrayList<Object[]>) o1[2]).get(i))[2];
+                gravity_z[i] = (double) (((ArrayList<Object[]>) o1[2]).get(i))[3];
+            }
+            else {
+                gravity_x[i] = (double) (((ArrayList<Object[]>) o2[2]).get(i - bound))[1];
+                gravity_y[i] = (double) (((ArrayList<Object[]>) o2[2]).get(i - bound))[2];
+                gravity_z[i] = (double) (((ArrayList<Object[]>) o2[2]).get(i - bound))[3];
+            }
+        }
+
+        double[] feature_vector = new double[36];
+        for(int i = 0; i < 3; i++){
+            double[] r1 = null, r2 = null, r3 = null;
+            if (i == 0){
+                r1 = calculateFeatures(lin_x);
+                r2 = calculateFeatures(lin_y);
+                r3 = calculateFeatures(lin_z);
+            }
+            if (i == 1){
+                r1 = calculateFeatures(gyro_x);
+                r2 = calculateFeatures(gyro_y);
+                r3 = calculateFeatures(gyro_z);
+            }
+            if (i == 2){
+                r1 = calculateFeatures(gravity_x);
+                r2 = calculateFeatures(gravity_y);
+                r3 = calculateFeatures(gravity_z);
+            }
+
+            feature_vector[i * 12 + 0] = r1[0];
+            feature_vector[i * 12 + 1] = r1[1];
+            feature_vector[i * 12 + 2] = r1[2];
+
+            feature_vector[i * 12 + 3] = r2[0];
+            feature_vector[i * 12 + 4] = r2[1];
+            feature_vector[i * 12 + 5] = r2[2];
+
+            feature_vector[i * 12 + 6] = r3[0];
+            feature_vector[i * 12 + 7] = r3[1];
+            feature_vector[i * 12 + 8] = r3[2];
+        }
+
+        feature_vector[9] = new PearsonsCorrelation().correlation(lin_x, lin_y);
+        feature_vector[10] = new PearsonsCorrelation().correlation(lin_x, lin_z);
+        feature_vector[11] = new PearsonsCorrelation().correlation(lin_y, lin_z);
+
+        feature_vector[21] = new PearsonsCorrelation().correlation(gyro_x, gyro_y);
+        feature_vector[22] = new PearsonsCorrelation().correlation(gyro_x, gyro_z);
+        feature_vector[23] = new PearsonsCorrelation().correlation(gyro_y, gyro_z);
+
+        feature_vector[33] = new PearsonsCorrelation().correlation(gravity_x, gravity_y);
+        feature_vector[34] = new PearsonsCorrelation().correlation(gravity_x, gravity_z);
+        feature_vector[35] = new PearsonsCorrelation().correlation(gravity_y, gravity_z);
+
+        InputStream is=this.getResources().openRawResource(R.raw.model);
+        BufferedReader bc = new BufferedReader(new InputStreamReader(is));
+
+        InputStream is2=this.getResources().openRawResource(R.raw.coeff_20202981);
+        BufferedReader bc2 = new BufferedReader(new InputStreamReader(is2));
+        bc2.readLine(); // ignore first line
+
+        svm_node[] nodes = new svm_node[feature_vector.length];
+        for (int i = 0; i < feature_vector.length; i++){
+            svm_node node = new svm_node();
+            double coeff = Double.parseDouble(bc2.readLine());
+
+            node.index = i + 1;
+            node.value = feature_vector[i] / coeff;
+
+            nodes[i] = node;
+        }
+
+        final double d = svm.svm_predict(svm.svm_load_model(bc), nodes);
+
+        HttpPostData((int) d);
+        mHandler.post(new Runnable(){
+            @Override
+            public void run() {
+                ((TextView)findViewById(R.id.textPredictedCategory)).setText(String.format("%d", (int) d));
+                }
+            });
+
+        bc2.close();
+        bc.close();
     }
 
     public void updateAccelUI(long timestamp /* millisecond */, float[] values, float freq){
@@ -228,9 +402,9 @@ public class MainActivity extends AppCompatActivity {
 
         Object[] temp = new Object[4];
         temp[0] = new Long(timestamp);
-        temp[1] = new Float(values[0]);
-        temp[2] = new Float(values[1]);
-        temp[3] = new Float(values[2]);
+        temp[1] = new Double(values[0]);
+        temp[2] = new Double(values[1]);
+        temp[3] = new Double(values[2]);
 
         accelData.addLast(temp);
     }
@@ -244,9 +418,9 @@ public class MainActivity extends AppCompatActivity {
 
         Object[] temp = new Object[4];
         temp[0] = new Long(timestamp);
-        temp[1] = new Float(values[0]);
-        temp[2] = new Float(values[1]);
-        temp[3] = new Float(values[2]);
+        temp[1] = new Double(values[0]);
+        temp[2] = new Double(values[1]);
+        temp[3] = new Double(values[2]);
 
         gyroData.addLast(temp);
     }
@@ -260,9 +434,9 @@ public class MainActivity extends AppCompatActivity {
 
         Object[] temp = new Object[4];
         temp[0] = new Long(timestamp);
-        temp[1] = new Float(values[0]);
-        temp[2] = new Float(values[1]);
-        temp[3] = new Float(values[2]);
+        temp[1] = new Double(values[0]);
+        temp[2] = new Double(values[1]);
+        temp[3] = new Double(values[2]);
 
         gravityData.addLast(temp);
     }
@@ -302,5 +476,72 @@ public class MainActivity extends AppCompatActivity {
                 }
                 break;
         }
+    }
+
+    public static double[] calculateFeatures(double[] arr)
+    {
+        double sum = (double) 0.0, standardDeviation = (double) 0.0, energy = (double) 0.0;
+        int length = arr.length;
+
+        for(double num : arr) {
+            sum += num;
+        }
+
+        double mean = sum/length;
+
+        for(double num: arr) {
+            standardDeviation += Math.pow(num - mean, 2);
+        }
+
+        for(double num: arr) {
+            energy += Math.pow(num, 2);
+        }
+
+        energy = energy / length;
+
+        double[] result_arr = new double[3];
+        result_arr[0] = mean;
+        result_arr[1] = (double) Math.sqrt(standardDeviation/length);
+        result_arr[2] = energy;
+
+        return result_arr;
+    }
+
+    public void HttpPostData(final int activity_class) {
+        // Instantiate the RequestQueue.
+        RequestQueue queue = Volley.newRequestQueue(this);
+        String url ="http://40.82.152.158:5000/post_activity";
+
+        // Request a string response from the provided URL.
+        StringRequest stringRequest = new StringRequest(Request.Method.POST, url,
+                new Response.Listener<String>() {
+                    @Override
+                    public void onResponse(String response) {
+                        // Display the first 500 characters of the response string.
+                        Log.d(TAG(), "On Response");
+                    }
+                }, new Response.ErrorListener() {
+                    @Override
+                    public void onErrorResponse(VolleyError error) {
+                        Log.d(TAG(), "On Error");
+                    }
+                }
+        ) {
+            @Override
+            public String getBodyContentType() {
+                return "application/x-www-form-urlencoded; charset=UTF-8";
+            }
+
+            @Override
+            protected Map<String, String> getParams(){
+                Map<String, String> params = new HashMap<>();
+                params.put("activity", Integer.toString(activity_class));
+
+                return params;
+            }
+        };
+
+        // Add the request to the RequestQueue.
+        queue.add(stringRequest);
     }
 }
