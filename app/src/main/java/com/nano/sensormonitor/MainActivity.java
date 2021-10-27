@@ -80,6 +80,11 @@ public class MainActivity extends AppCompatActivity {
 
     private long startTimestamp = 0;
     private long stopTimestamp = 0;
+    long p_startTimestamp = 0;
+    long pp_startTimestamp = 0;
+
+    private long window_size = 1100000L; //in micro second
+    private long chunk_size = window_size / 2; //in micro second
 
     Handler mHandler = null;
 
@@ -141,6 +146,8 @@ public class MainActivity extends AppCompatActivity {
 
     public void startSensing(){
         startTimestamp = SystemClock.elapsedRealtimeNanos() / 1000L;
+        p_startTimestamp = startTimestamp;
+        pp_startTimestamp = p_startTimestamp;
         mSensorManager.registerListener(mSensorMonitor, mAccelerometer, 10000, mSensorMonitor.getWorkerHandler());
         mSensorManager.registerListener(mSensorMonitor, mGyroscope, 10000, mSensorMonitor.getWorkerHandler());
         mSensorManager.registerListener(mSensorMonitor, mGravity, 10000, mSensorMonitor.getWorkerHandler());
@@ -163,7 +170,7 @@ public class MainActivity extends AppCompatActivity {
                     Object[] e = accelData.getFirst();
                     long ts = (long) e[0];
 
-                    if(ts > startTimestamp + 2500000L){
+                    if(ts > startTimestamp + chunk_size){
                         break;
                     }
                     else{
@@ -181,7 +188,7 @@ public class MainActivity extends AppCompatActivity {
                     Object[] e = gyroData.getFirst();
                     long ts = (long) e[0];
 
-                    if(ts > startTimestamp + 2500000L){
+                    if(ts > startTimestamp + chunk_size){
                         break;
                     }
                     else{
@@ -199,7 +206,7 @@ public class MainActivity extends AppCompatActivity {
                     Object[] e = gravityData.getFirst();
                     long ts = (long) e[0];
 
-                    if(ts > startTimestamp + 2500000L){
+                    if(ts > startTimestamp + chunk_size){
                         break;
                     }
                     else{
@@ -218,7 +225,8 @@ public class MainActivity extends AppCompatActivity {
 
                     buffers.addLast(res);
                 }
-
+                pp_startTimestamp = p_startTimestamp;
+                p_startTimestamp = startTimestamp;
                 startTimestamp = SystemClock.elapsedRealtimeNanos() / 1000L;
 
                 if(buffers.size() >= 2){
@@ -230,7 +238,7 @@ public class MainActivity extends AppCompatActivity {
                         public void run() {
                             try {
                                 Log.d(TAG(), "Running new thread");
-                                runPrediction(o1, o2);
+                                runPrediction(o1, o2, pp_startTimestamp);
                             } catch (IOException e) {
                                 e.printStackTrace();
                             }
@@ -240,7 +248,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         };
-        timer.schedule(timerTask, 0, 2500);
+        timer.schedule(timerTask, 0, chunk_size / 1000);
 
         Log.d(TAG(), "Starting sensor monitoring from " + startTimestamp);
     }
@@ -257,7 +265,7 @@ public class MainActivity extends AppCompatActivity {
         gravityData.clear();
     }
 
-    public void runPrediction(Object[] o1, Object[] o2) throws IOException {
+    public void runPrediction(Object[] o1, Object[] o2, long startTimestamp) throws IOException {
         // Here open thread and run libsvm
         int lin_size = ((ArrayList<Object[]>)o1[0]).size() + ((ArrayList<Object[]>)o2[0]).size();
         int gyro_size = ((ArrayList<Object[]>)o1[1]).size() + ((ArrayList<Object[]>)o2[1]).size();
@@ -364,7 +372,7 @@ public class MainActivity extends AppCompatActivity {
         InputStream is=this.getResources().openRawResource(R.raw.model);
         BufferedReader bc = new BufferedReader(new InputStreamReader(is));
 
-        InputStream is2=this.getResources().openRawResource(R.raw.coeff_20202981);
+        InputStream is2=this.getResources().openRawResource(R.raw.coeff);
         BufferedReader bc2 = new BufferedReader(new InputStreamReader(is2));
         bc2.readLine(); // ignore first line
 
@@ -380,8 +388,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         final double d = svm.svm_predict(svm.svm_load_model(bc), nodes);
+        long latency = SystemClock.elapsedRealtimeNanos() / 1000L - startTimestamp;
 
-        HttpPostData((int) d);
+        HttpPostData((int) d, latency);
         mHandler.post(new Runnable(){
             @Override
             public void run() {
@@ -507,7 +516,7 @@ public class MainActivity extends AppCompatActivity {
         return result_arr;
     }
 
-    public void HttpPostData(final int activity_class) {
+    public void HttpPostData(final int activity_class, final long latency) {
         // Instantiate the RequestQueue.
         RequestQueue queue = Volley.newRequestQueue(this);
         String url ="http://40.82.152.158:5000/post_activity";
@@ -536,6 +545,7 @@ public class MainActivity extends AppCompatActivity {
             protected Map<String, String> getParams(){
                 Map<String, String> params = new HashMap<>();
                 params.put("activity", Integer.toString(activity_class));
+                params.put("latency", Long.toString(latency));
 
                 return params;
             }
