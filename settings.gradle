@@ -1,3 +1,2 @@
-include ':libsvm'
 include ':app'
 rootProject.name = "SensorMonitor"

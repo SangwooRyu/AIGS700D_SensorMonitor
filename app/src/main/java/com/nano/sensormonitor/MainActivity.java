@@ -5,9 +5,11 @@ import androidx.collection.CircularArray;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -31,13 +33,19 @@ import com.android.volley.toolbox.Volley;
 import com.opencsv.CSVWriter;
 
 import org.apache.commons.math3.stat.correlation.PearsonsCorrelation;
+import org.pytorch.IValue;
+import org.pytorch.LiteModuleLoader;
+import org.pytorch.Module;
+import org.pytorch.Tensor;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
@@ -54,8 +62,6 @@ import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
 
-import libsvm.svm;
-import libsvm.svm_node;
 
 public class MainActivity extends AppCompatActivity {
     private SensorManager mSensorManager;
@@ -63,6 +69,7 @@ public class MainActivity extends AppCompatActivity {
     private Sensor mGyroscope;
     private Sensor mGravity;
     private SensorMonitor mSensorMonitor;
+    private BatteryManager mBatteryManager;
     private PowerManager.WakeLock mWakeLock;
 
     private static final int PERMISSION_REQUEST_CODE = 1;
@@ -83,8 +90,15 @@ public class MainActivity extends AppCompatActivity {
     long p_startTimestamp = 0;
     long pp_startTimestamp = 0;
 
-    private long window_size = 1100000L; //in micro second
+
+    // Size setting
+    private long window_size = 2000000L; //in micro second
     private long chunk_size = window_size / 2; //in micro second
+    String model_filename = "small.ptl";
+    int coeff_filename = R.raw.norm_param_small;
+    int target_len = 100; //100 for small, 200 for mid, 500 for large
+
+    private Module module = null;
 
     Handler mHandler = null;
 
@@ -108,6 +122,8 @@ public class MainActivity extends AppCompatActivity {
         mGyroscope = mSensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         mGravity = mSensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY);
 
+        mBatteryManager = (BatteryManager) getSystemService(BATTERY_SERVICE);
+
         mHandler = new Handler();
 
         Button buttonToggle = (Button)findViewById(R.id.controlButton);
@@ -123,11 +139,27 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        try {
+            module = LiteModuleLoader.load(assetFilePath(this, model_filename));
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+
         PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         PowerManager.WakeLock mWakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
                 "MyApp::MyWakelockTag");
 //        mWakeLock.acquire();  // place this where you want to acquire a wakelock
 //        mWakeLock.release();  // place this where you want to release a wakelock
+
+        Timer pw_timer = new Timer(); // set up periodic battery measurements
+        long period = 2000L; // in milliseconds; 2000L = 2 sec.
+        pw_timer.scheduleAtFixedRate(new TimerTask() {
+            @Override
+            public void run() {
+                int discharing_current = -mBatteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+                Log.d(TAG(), "Current current: " + Integer.toString(discharing_current));
+            }
+        }, 0L, period);
     }
 
     @Override
@@ -266,139 +298,138 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void runPrediction(Object[] o1, Object[] o2, long startTimestamp) throws IOException {
-        // Here open thread and run libsvm
+        long latency_buf = SystemClock.elapsedRealtimeNanos() / 1000L - startTimestamp;
         int lin_size = ((ArrayList<Object[]>)o1[0]).size() + ((ArrayList<Object[]>)o2[0]).size();
         int gyro_size = ((ArrayList<Object[]>)o1[1]).size() + ((ArrayList<Object[]>)o2[1]).size();
         int gravity_size = ((ArrayList<Object[]>)o1[2]).size() + ((ArrayList<Object[]>)o2[2]).size();
 
-        double[] lin_x = new double[lin_size];
-        double[] lin_y = new double[lin_size];
-        double[] lin_z = new double[lin_size];
+        if (lin_size < target_len || gyro_size < target_len || gravity_size < target_len)
+            return;
 
-        double[] gyro_x = new double[gyro_size];
-        double[] gyro_y = new double[gyro_size];
-        double[] gyro_z = new double[gyro_size];
+        // load array
+        float[] lin_x = new float[lin_size];
+        float[] lin_y = new float[lin_size];
+        float[] lin_z = new float[lin_size];
 
-        double[] gravity_x = new double[gravity_size];
-        double[] gravity_y = new double[gravity_size];
-        double[] gravity_z = new double[gravity_size];
+        float[] gyro_x = new float[gyro_size];
+        float[] gyro_y = new float[gyro_size];
+        float[] gyro_z = new float[gyro_size];
+
+        float[] gravity_x = new float[gravity_size];
+        float[] gravity_y = new float[gravity_size];
+        float[] gravity_z = new float[gravity_size];
 
         for(int i = 0; i < lin_size; i++){
             int bound = ((ArrayList<Object[]>)o1[0]).size();
             if (i < bound){
-                lin_x[i] = (double) (((ArrayList<Object[]>) o1[0]).get(i))[1];
-                lin_y[i] = (double) (((ArrayList<Object[]>) o1[0]).get(i))[2];
-                lin_z[i] = (double) (((ArrayList<Object[]>) o1[0]).get(i))[3];
+                lin_x[i] = (float) (((ArrayList<Object[]>) o1[0]).get(i))[1];
+                lin_y[i] = (float) (((ArrayList<Object[]>) o1[0]).get(i))[2];
+                lin_z[i] = (float) (((ArrayList<Object[]>) o1[0]).get(i))[3];
             }
             else {
-                lin_x[i] = (double) (((ArrayList<Object[]>) o2[0]).get(i - bound))[1];
-                lin_y[i] = (double) (((ArrayList<Object[]>) o2[0]).get(i - bound))[2];
-                lin_z[i] = (double) (((ArrayList<Object[]>) o2[0]).get(i - bound))[3];
+                lin_x[i] = (float) (((ArrayList<Object[]>) o2[0]).get(i - bound))[1];
+                lin_y[i] = (float) (((ArrayList<Object[]>) o2[0]).get(i - bound))[2];
+                lin_z[i] = (float) (((ArrayList<Object[]>) o2[0]).get(i - bound))[3];
             }
         }
 
         for(int i = 0; i < gyro_size; i++){
             int bound = ((ArrayList<Object[]>)o1[1]).size();
             if (i < bound){
-                gyro_x[i] = (double) (((ArrayList<Object[]>) o1[1]).get(i))[1];
-                gyro_y[i] = (double) (((ArrayList<Object[]>) o1[1]).get(i))[2];
-                gyro_z[i] = (double) (((ArrayList<Object[]>) o1[1]).get(i))[3];
+                gyro_x[i] = (float) (((ArrayList<Object[]>) o1[1]).get(i))[1];
+                gyro_y[i] = (float) (((ArrayList<Object[]>) o1[1]).get(i))[2];
+                gyro_z[i] = (float) (((ArrayList<Object[]>) o1[1]).get(i))[3];
             }
             else {
-                gyro_x[i] = (double) (((ArrayList<Object[]>) o2[1]).get(i - bound))[1];
-                gyro_y[i] = (double) (((ArrayList<Object[]>) o2[1]).get(i - bound))[2];
-                gyro_z[i] = (double) (((ArrayList<Object[]>) o2[1]).get(i - bound))[3];
+                gyro_x[i] = (float) (((ArrayList<Object[]>) o2[1]).get(i - bound))[1];
+                gyro_y[i] = (float) (((ArrayList<Object[]>) o2[1]).get(i - bound))[2];
+                gyro_z[i] = (float) (((ArrayList<Object[]>) o2[1]).get(i - bound))[3];
             }
         }
 
         for(int i = 0; i < gravity_size; i++){
             int bound = ((ArrayList<Object[]>)o1[2]).size();
             if (i < bound){
-                gravity_x[i] = (double) (((ArrayList<Object[]>) o1[2]).get(i))[1];
-                gravity_y[i] = (double) (((ArrayList<Object[]>) o1[2]).get(i))[2];
-                gravity_z[i] = (double) (((ArrayList<Object[]>) o1[2]).get(i))[3];
+                gravity_x[i] = (float) (((ArrayList<Object[]>) o1[2]).get(i))[1];
+                gravity_y[i] = (float) (((ArrayList<Object[]>) o1[2]).get(i))[2];
+                gravity_z[i] = (float) (((ArrayList<Object[]>) o1[2]).get(i))[3];
             }
             else {
-                gravity_x[i] = (double) (((ArrayList<Object[]>) o2[2]).get(i - bound))[1];
-                gravity_y[i] = (double) (((ArrayList<Object[]>) o2[2]).get(i - bound))[2];
-                gravity_z[i] = (double) (((ArrayList<Object[]>) o2[2]).get(i - bound))[3];
+                gravity_x[i] = (float) (((ArrayList<Object[]>) o2[2]).get(i - bound))[1];
+                gravity_y[i] = (float) (((ArrayList<Object[]>) o2[2]).get(i - bound))[2];
+                gravity_z[i] = (float) (((ArrayList<Object[]>) o2[2]).get(i - bound))[3];
             }
         }
 
-        double[] feature_vector = new double[36];
-        for(int i = 0; i < 3; i++){
-            double[] r1 = null, r2 = null, r3 = null;
-            if (i == 0){
-                r1 = calculateFeatures(lin_x);
-                r2 = calculateFeatures(lin_y);
-                r3 = calculateFeatures(lin_z);
-            }
-            if (i == 1){
-                r1 = calculateFeatures(gyro_x);
-                r2 = calculateFeatures(gyro_y);
-                r3 = calculateFeatures(gyro_z);
-            }
-            if (i == 2){
-                r1 = calculateFeatures(gravity_x);
-                r2 = calculateFeatures(gravity_y);
-                r3 = calculateFeatures(gravity_z);
-            }
-
-            feature_vector[i * 12 + 0] = r1[0];
-            feature_vector[i * 12 + 1] = r1[1];
-            feature_vector[i * 12 + 2] = r1[2];
-
-            feature_vector[i * 12 + 3] = r2[0];
-            feature_vector[i * 12 + 4] = r2[1];
-            feature_vector[i * 12 + 5] = r2[2];
-
-            feature_vector[i * 12 + 6] = r3[0];
-            feature_vector[i * 12 + 7] = r3[1];
-            feature_vector[i * 12 + 8] = r3[2];
-        }
-
-        feature_vector[9] = new PearsonsCorrelation().correlation(lin_x, lin_y);
-        feature_vector[10] = new PearsonsCorrelation().correlation(lin_x, lin_z);
-        feature_vector[11] = new PearsonsCorrelation().correlation(lin_y, lin_z);
-
-        feature_vector[21] = new PearsonsCorrelation().correlation(gyro_x, gyro_y);
-        feature_vector[22] = new PearsonsCorrelation().correlation(gyro_x, gyro_z);
-        feature_vector[23] = new PearsonsCorrelation().correlation(gyro_y, gyro_z);
-
-        feature_vector[33] = new PearsonsCorrelation().correlation(gravity_x, gravity_y);
-        feature_vector[34] = new PearsonsCorrelation().correlation(gravity_x, gravity_z);
-        feature_vector[35] = new PearsonsCorrelation().correlation(gravity_y, gravity_z);
-
-        InputStream is=this.getResources().openRawResource(R.raw.model);
+        InputStream is = this.getResources().openRawResource(coeff_filename);
         BufferedReader bc = new BufferedReader(new InputStreamReader(is));
 
-        InputStream is2=this.getResources().openRawResource(R.raw.coeff);
-        BufferedReader bc2 = new BufferedReader(new InputStreamReader(is2));
-        bc2.readLine(); // ignore first line
+        float[] coeff = new float[6];
 
-        svm_node[] nodes = new svm_node[feature_vector.length];
-        for (int i = 0; i < feature_vector.length; i++){
-            svm_node node = new svm_node();
-            double coeff = Double.parseDouble(bc2.readLine());
+        for (int i = 0; i < 6; i++){
+            float c = Float.parseFloat(bc.readLine());
 
-            node.index = i + 1;
-            node.value = feature_vector[i] / coeff;
-
-            nodes[i] = node;
+            coeff[i] = c;
         }
 
-        final double d = svm.svm_predict(svm.svm_load_model(bc), nodes);
-        long latency = SystemClock.elapsedRealtimeNanos() / 1000L - startTimestamp;
+        // resize array to size 9 * target_len
+        float[] lin_x_resized = linearInterpolate(lin_x, target_len, coeff[0], coeff[1]);
+        float[] lin_y_resized = linearInterpolate(lin_y, target_len, coeff[0], coeff[1]);
+        float[] lin_z_resized = linearInterpolate(lin_z, target_len, coeff[0], coeff[1]);
 
-        HttpPostData((int) d, latency);
+        float[] gravity_x_resized = linearInterpolate(gravity_x, target_len, coeff[2], coeff[3]);
+        float[] gravity_y_resized = linearInterpolate(gravity_y, target_len, coeff[2], coeff[3]);
+        float[] gravity_z_resized = linearInterpolate(gravity_z, target_len, coeff[2], coeff[3]);
+
+        float[] gyro_x_resized = linearInterpolate(gyro_x, target_len, coeff[4], coeff[5]);
+        float[] gyro_y_resized = linearInterpolate(gyro_y, target_len, coeff[4], coeff[5]);
+        float[] gyro_z_resized = linearInterpolate(gyro_z, target_len, coeff[4], coeff[5]);
+
+        // Log.d(TAG(), Arrays.toString(lin_x_resized));
+
+        float[] input_arr = new float[9 * target_len];
+        for (int i = 0; i < target_len; i++){
+            input_arr[0 * target_len + i] = lin_x_resized[i];
+            input_arr[1 * target_len + i] = lin_y_resized[i];
+            input_arr[2 * target_len + i] = lin_z_resized[i];
+
+            input_arr[3 * target_len + i] = gravity_x_resized[i];
+            input_arr[4 * target_len + i] = gravity_y_resized[i];
+            input_arr[5 * target_len + i] = gravity_z_resized[i];
+
+            input_arr[6 * target_len + i] = gyro_x_resized[i];
+            input_arr[7 * target_len + i] = gyro_y_resized[i];
+            input_arr[8 * target_len + i] = gyro_z_resized[i];
+        }
+        long[] target_input_size = {1, 9, target_len};
+        Tensor inputTensor = Tensor.fromBlob(input_arr, target_input_size);
+
+        Tensor outputTensor = module.forward(IValue.from(inputTensor)).toTensor();
+        float[] scores = outputTensor.getDataAsFloatArray();
+        long latency_pred = SystemClock.elapsedRealtimeNanos() / 1000L - latency_buf;
+
+        float maxScore = -Float.MAX_VALUE;
+        int maxScoreIdx = -1;
+        for (int i = 0; i < scores.length; i++) {
+            if (scores[i] > maxScore) {
+                maxScore = scores[i];
+                maxScoreIdx = i;
+            }
+        }
+
+        Log.d(TAG(), "Predicted Class: " + Integer.toString(maxScoreIdx));
+
+        //Predicted class
+        final int d = maxScoreIdx;
+
+        HttpPostData((int) d, latency_buf, latency_pred);
         mHandler.post(new Runnable(){
             @Override
             public void run() {
                 ((TextView)findViewById(R.id.textPredictedCategory)).setText(String.format("%d", (int) d));
-                }
-            });
+            }
+        });
 
-        bc2.close();
         bc.close();
     }
 
@@ -411,9 +442,9 @@ public class MainActivity extends AppCompatActivity {
 
         Object[] temp = new Object[4];
         temp[0] = new Long(timestamp);
-        temp[1] = new Double(values[0]);
-        temp[2] = new Double(values[1]);
-        temp[3] = new Double(values[2]);
+        temp[1] = new Float(values[0]);
+        temp[2] = new Float(values[1]);
+        temp[3] = new Float(values[2]);
 
         accelData.addLast(temp);
     }
@@ -427,9 +458,9 @@ public class MainActivity extends AppCompatActivity {
 
         Object[] temp = new Object[4];
         temp[0] = new Long(timestamp);
-        temp[1] = new Double(values[0]);
-        temp[2] = new Double(values[1]);
-        temp[3] = new Double(values[2]);
+        temp[1] = new Float(values[0]);
+        temp[2] = new Float(values[1]);
+        temp[3] = new Float(values[2]);
 
         gyroData.addLast(temp);
     }
@@ -443,9 +474,9 @@ public class MainActivity extends AppCompatActivity {
 
         Object[] temp = new Object[4];
         temp[0] = new Long(timestamp);
-        temp[1] = new Double(values[0]);
-        temp[2] = new Double(values[1]);
-        temp[3] = new Double(values[2]);
+        temp[1] = new Float(values[0]);
+        temp[2] = new Float(values[1]);
+        temp[3] = new Float(values[2]);
 
         gravityData.addLast(temp);
     }
@@ -487,36 +518,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    public static double[] calculateFeatures(double[] arr)
-    {
-        double sum = (double) 0.0, standardDeviation = (double) 0.0, energy = (double) 0.0;
-        int length = arr.length;
-
-        for(double num : arr) {
-            sum += num;
-        }
-
-        double mean = sum/length;
-
-        for(double num: arr) {
-            standardDeviation += Math.pow(num - mean, 2);
-        }
-
-        for(double num: arr) {
-            energy += Math.pow(num, 2);
-        }
-
-        energy = energy / length;
-
-        double[] result_arr = new double[3];
-        result_arr[0] = mean;
-        result_arr[1] = (double) Math.sqrt(standardDeviation/length);
-        result_arr[2] = energy;
-
-        return result_arr;
-    }
-
-    public void HttpPostData(final int activity_class, final long latency) {
+    public void HttpPostData(final int activity_class, final long latency_buf, final long latency_pred) {
         // Instantiate the RequestQueue.
         RequestQueue queue = Volley.newRequestQueue(this);
         String url ="http://40.82.152.158:5000/post_activity";
@@ -545,7 +547,9 @@ public class MainActivity extends AppCompatActivity {
             protected Map<String, String> getParams(){
                 Map<String, String> params = new HashMap<>();
                 params.put("activity", Integer.toString(activity_class));
-                params.put("latency", Long.toString(latency));
+                params.put("latency_buf", Long.toString(latency_buf));
+                params.put("latency_pred", Long.toString(latency_pred));
+                params.put("latency_total", Long.toString(latency_buf + latency_pred));
 
                 return params;
             }
@@ -553,5 +557,54 @@ public class MainActivity extends AppCompatActivity {
 
         // Add the request to the RequestQueue.
         queue.add(stringRequest);
+    }
+
+    /**
+     * Copies specified asset to the file in /files app directory and returns this file absolute path.
+     *
+     * @return absolute file path
+     */
+    public static String assetFilePath(Context context, String assetName) throws IOException {
+        File file = new File(context.getFilesDir(), assetName);
+        if (file.exists() && file.length() > 0) {
+            return file.getAbsolutePath();
+        }
+
+        try (InputStream is = context.getAssets().open(assetName)) {
+            try (OutputStream os = new FileOutputStream(file)) {
+                byte[] buffer = new byte[4 * 1024];
+                int read;
+                while ((read = is.read(buffer)) != -1) {
+                    os.write(buffer, 0, read);
+                }
+                os.flush();
+            }
+            return file.getAbsolutePath();
+        }
+    }
+
+    public float[] linearInterpolate(float[] arr, int new_size, float a, float b){
+        int length = arr.length;
+        float[] res = new float[new_size];
+        float ratio = ((float) (length - 1)) / new_size;
+        int offset = 0;
+        int x, index;
+        float A, B, val;
+        float diff;
+
+        for (int i = 0; i < new_size; i++){
+            x = (int) (ratio * i);
+            diff = (ratio * i) - x;
+            index = x;
+
+            A = arr[index];
+            B = arr[index + 1];
+
+            val = (float) (A * (1 - diff) + B * diff);
+
+            res[offset++] = a * val + b;
+        }
+
+        return res;
     }
 }
