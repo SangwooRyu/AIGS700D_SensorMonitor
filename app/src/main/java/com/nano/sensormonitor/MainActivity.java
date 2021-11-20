@@ -85,18 +85,23 @@ public class MainActivity extends AppCompatActivity {
     private CircularArray<Object[]> gravityData = new CircularArray(3000);
     private Deque<Object[]> buffers = new ArrayDeque<>();
 
+    private ArrayList<Integer> currents = new ArrayList<>();
+    private int total_current = 0;
+    private long appStartTimestamp = 0;
+
     private long startTimestamp = 0;
     private long stopTimestamp = 0;
     long p_startTimestamp = 0;
     long pp_startTimestamp = 0;
-
+    int num_predictions = 0;
 
     // Size setting
-    private long window_size = 2000000L; //in micro second
-    private long chunk_size = window_size / 2; //in micro second
-    String model_filename = "small.ptl";
-    int coeff_filename = R.raw.norm_param_small;
-    int target_len = 100; //100 for small, 200 for mid, 500 for large
+    private long window_size = 4000000L; // in micro second, 'small': 2000000, 'medium': 4000000, 'large': 7000000
+    private long chunk_size = window_size / 2; // in micro second
+    String model_filename = "medium.ptl";
+    int coeff_filename = R.raw.norm_param_medium;
+    int target_len = 200; //100 for small, 200 for mid, 500 for large
+    double idleCurrent = 101;
 
     private Module module = null;
 
@@ -151,13 +156,21 @@ public class MainActivity extends AppCompatActivity {
 //        mWakeLock.acquire();  // place this where you want to acquire a wakelock
 //        mWakeLock.release();  // place this where you want to release a wakelock
 
+        appStartTimestamp = SystemClock.elapsedRealtimeNanos() / 1000L;
         Timer pw_timer = new Timer(); // set up periodic battery measurements
         long period = 2000L; // in milliseconds; 2000L = 2 sec.
         pw_timer.scheduleAtFixedRate(new TimerTask() {
             @Override
             public void run() {
                 int discharing_current = -mBatteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+                total_current += discharing_current;
+                currents.add(discharing_current);
+                double duration = (double) (SystemClock.elapsedRealtimeNanos() / 1000L - appStartTimestamp) / 1000000.0;
+                double avgCurrent = (double) total_current / currents.size();
+                double energy =(avgCurrent - idleCurrent) * 3.8 * duration / num_predictions;
                 Log.d(TAG(), "Current current: " + Integer.toString(discharing_current));
+                Log.d(TAG(), "Current current avg: " + Double.toString(avgCurrent));
+                Log.d(TAG(), "Current energy: " + Double.toString(energy));
             }
         }, 0L, period);
     }
@@ -260,6 +273,7 @@ public class MainActivity extends AppCompatActivity {
                 pp_startTimestamp = p_startTimestamp;
                 p_startTimestamp = startTimestamp;
                 startTimestamp = SystemClock.elapsedRealtimeNanos() / 1000L;
+                Log.d(TAG(), "starttime: " + Long.toString(startTimestamp));
 
                 if(buffers.size() >= 2){
                     final Object[] o1 = buffers.removeFirst();
@@ -385,7 +399,9 @@ public class MainActivity extends AppCompatActivity {
         float[] gyro_y_resized = linearInterpolate(gyro_y, target_len, coeff[4], coeff[5]);
         float[] gyro_z_resized = linearInterpolate(gyro_z, target_len, coeff[4], coeff[5]);
 
-        // Log.d(TAG(), Arrays.toString(lin_x_resized));
+        //Log.d(TAG(), "lin_x: " + Arrays.toString(lin_x_resized));
+        //Log.d(TAG(), "gyro_z: " + Arrays.toString(gravity_z_resized));
+        // Log.d(TAG(), Arrays.toString(lin_z_resized));
 
         float[] input_arr = new float[9 * target_len];
         for (int i = 0; i < target_len; i++){
@@ -403,10 +419,16 @@ public class MainActivity extends AppCompatActivity {
         }
         long[] target_input_size = {1, 9, target_len};
         Tensor inputTensor = Tensor.fromBlob(input_arr, target_input_size);
+        float[] cur_input = inputTensor.getDataAsFloatArray();
+
+        // Log.d(TAG(), "Input: " + Arrays.toString(inputTensor.shape()));
 
         Tensor outputTensor = module.forward(IValue.from(inputTensor)).toTensor();
         float[] scores = outputTensor.getDataAsFloatArray();
-        long latency_pred = SystemClock.elapsedRealtimeNanos() / 1000L - latency_buf;
+        long latency_total = SystemClock.elapsedRealtimeNanos() / 1000L - startTimestamp;
+        long latency_pred = latency_total - latency_buf;
+
+        // Log.d(TAG(), "Latency: " + Long.toString(latency_buf) + ", " + Long.toString(latency_pred));
 
         float maxScore = -Float.MAX_VALUE;
         int maxScoreIdx = -1;
@@ -418,6 +440,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         Log.d(TAG(), "Predicted Class: " + Integer.toString(maxScoreIdx));
+        num_predictions++;
 
         //Predicted class
         final int d = maxScoreIdx;
