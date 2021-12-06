@@ -98,7 +98,7 @@ public class MainActivity extends AppCompatActivity {
     // Size setting
     private long window_size = 4000000L; // in micro second, 'small': 2000000, 'medium': 4000000, 'large': 7000000
     private long chunk_size = window_size / 2; // in micro second
-    String model_filename = "medium.ptl";
+    String model_filename = "lite3.ptl";
     int coeff_filename = R.raw.norm_param_medium;
     int target_len = 200; //100 for small, 200 for mid, 500 for large
     double idleCurrent = 101;
