@@ -544,7 +544,8 @@ public class MainActivity extends AppCompatActivity {
     public void HttpPostData(final int activity_class, final long latency_buf, final long latency_pred) {
         // Instantiate the RequestQueue.
         RequestQueue queue = Volley.newRequestQueue(this);
-        String url ="http://40.82.152.158:5000/post_activity";
+        // Replace with your activity monitoring server address.
+        String url = "http://example.com:5000/post_activity";
 
         // Request a string response from the provided URL.
         StringRequest stringRequest = new StringRequest(Request.Method.POST, url,
